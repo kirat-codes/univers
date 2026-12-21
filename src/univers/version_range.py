@@ -451,17 +451,22 @@ class ConanVersionRange(VersionRange):
         """
         Return a VersionRange built from a conan range ``string``.
         """
-        condition_sets = conan_version_range(string).condition_sets
-        constraints = []
-        for conditions in condition_sets:
-            for condition in conditions.conditions:
-                comparator = condition.operator
-                version = condition.version
-                constraints.append(
-                    VersionConstraint(
-                        comparator=comparator, version=cls.version_class(str(version))
-                    )
-                )
+        # The conditions of a set all apply and a version can match any set:
+        # intersect the intervals of each set, then join the sets.
+        intervals = []
+        for condition_set in conan_version_range(string).condition_sets:
+            set_intervals = [(None, None)]
+            for condition in condition_set.conditions:
+                version = cls.version_class(str(condition.version))
+                condition_intervals = get_comparator_intervals(condition.operator, version)
+                set_intervals = intersect_intervals(set_intervals, condition_intervals)
+            intervals.extend(set_intervals)
+
+        intervals = union_intervals(intervals)
+        if not intervals:
+            raise InvalidVersionRange(f"Conan version range matches no version: {string!r}")
+
+        constraints = get_constraints_from_intervals(intervals, version_class=cls.version_class)
         return cls(constraints=constraints)
 
 
@@ -725,20 +730,29 @@ def get_pypi_specifier_intervals(spec):
         next_prefix = get_next_release_prefix(version.string, length=release_length)
         return [((version, True), (next_prefix, False))]
 
-    if operator == "==":
+    comparator = "=" if operator == "==" else operator
+    return get_comparator_intervals(comparator, version)
+
+
+def get_comparator_intervals(comparator, version):
+    """
+    Return a list of intervals of versions matched by a vers ``comparator``
+    with a ``version``. See get_pypi_specifier_intervals for the intervals.
+    """
+    if comparator == "=":
         return [((version, True), (version, True))]
-    if operator == "!=":
+    if comparator == "!=":
         return [(None, (version, False)), ((version, False), None)]
-    if operator == ">=":
+    if comparator == ">=":
         return [((version, True), None)]
-    if operator == ">":
+    if comparator == ">":
         return [((version, False), None)]
-    if operator == "<=":
+    if comparator == "<=":
         return [(None, (version, True))]
-    if operator == "<":
+    if comparator == "<":
         return [(None, (version, False))]
 
-    raise InvalidVersionRange(f"Unsupported PyPI version constraint operator: {spec!r}")
+    raise InvalidVersionRange(f"Unsupported comparator: {comparator!r}")
 
 
 def get_next_release_prefix(version, length=None):
@@ -782,6 +796,41 @@ def intersect_intervals(intervals, other_intervals):
     return sorted(intersections, key=lambda interval: get_lower_bound_key(interval[0]))
 
 
+def union_intervals(intervals):
+    """
+    Return a sorted list of disjoint intervals that cover the same versions as
+    an ``intervals`` list where intervals may overlap or touch.
+    """
+    merged = []
+    for lower, upper in sorted(intervals, key=lambda interval: get_lower_bound_key(interval[0])):
+        if merged and is_overlapping_or_touching(merged[-1][1], lower):
+            previous_lower, previous_upper = merged[-1]
+            merged[-1] = (previous_lower, get_highest_upper_bound(previous_upper, upper))
+        else:
+            merged.append((lower, upper))
+    return merged
+
+
+def is_overlapping_or_touching(upper, lower):
+    """
+    Return True if an interval ending at ``upper`` and the next interval
+    starting at ``lower`` have no version gap between them.
+    """
+    if upper is None or lower is None:
+        return True
+    upper_version, upper_inclusive = upper
+    lower_version, lower_inclusive = lower
+    if lower_version == upper_version:
+        return upper_inclusive or lower_inclusive
+    return lower_version < upper_version
+
+
+def get_highest_upper_bound(bound, other):
+    if bound is None or other is None:
+        return None
+    return max(bound, other)
+
+
 def get_lower_bound_key(bound):
     """
     Return a sort key for a lower ``bound``: unbounded first, and an inclusive
@@ -821,7 +870,7 @@ def is_empty_interval(interval):
     return lower_version > upper_version
 
 
-def get_constraints_from_intervals(intervals):
+def get_constraints_from_intervals(intervals, version_class=versions.PypiVersion):
     """
     Return a list of VersionConstraint for a sorted list of disjoint
     ``intervals``. Two intervals separated by a single excluded version are
@@ -830,7 +879,7 @@ def get_constraints_from_intervals(intervals):
     constraints = []
     for lower, upper in intervals:
         if lower is None and upper is None:
-            return [VersionConstraint(comparator="*", version_class=versions.PypiVersion)]
+            return [VersionConstraint(comparator="*", version_class=version_class)]
 
         if lower and upper and lower[0] == upper[0]:
             constraints.append(VersionConstraint(comparator="=", version=lower[0]))

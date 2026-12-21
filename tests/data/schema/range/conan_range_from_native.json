@@ -1137,7 +1137,7 @@
       "native_range": "",
       "scheme": "conan"
     },
-    "expected_output": "vers:conan/"
+    "expected_output": "vers:conan/*"
   },
   {
     "description": "Construct VERS range from native conan range.",
@@ -1437,7 +1437,7 @@
       "native_range": "",
       "scheme": "conan"
     },
-    "expected_output": "vers:conan/"
+    "expected_output": "vers:conan/*"
   },
   {
     "description": "Construct VERS range from native conan range.",
@@ -3987,7 +3987,7 @@
       "native_range": "<0.33.1||>0.33.1 <0.34.1",
       "scheme": "conan"
     },
-    "expected_output": "vers:conan/<0.33.1|>0.33.1|<0.34.1"
+    "expected_output": "vers:conan/!=0.33.1|<0.34.1"
   },
   {
     "description": "Construct VERS range from native conan range.",

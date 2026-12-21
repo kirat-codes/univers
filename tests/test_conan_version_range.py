@@ -13,6 +13,7 @@ from tests import SchemaDrivenVersTest
 from univers.conan.errors import ConanException
 from univers.conan.version_range import VersionRange
 from univers.version_range import ConanVersionRange
+from univers.version_range import InvalidVersionRange
 from univers.versions import ConanVersion
 
 TEST_DATA = Path(__file__).parent / "data" / "schema" / "conan_range_from_native_basic.json"
@@ -78,3 +79,36 @@ def test_wrong_range_syntax():
     # https://github.com/conan-io/conan/issues/12692
     with pytest.raises(ConanException):
         VersionRange(">= 1.0")
+
+
+@pytest.mark.parametrize(
+    "native, expected",
+    [
+        (">=1.0.0 >=1.2.0", "vers:conan/>=1.2.0"),
+        (">=1.0.0 <=1.0.0", "vers:conan/1.0.0"),
+        (">=1.0.0 <2.0.0 >=1.5.0", "vers:conan/>=1.5.0|<2.0.0"),
+        (">1 <3 || >=2 <4", "vers:conan/>1|<4"),
+        ("<2 || >2", "vers:conan/!=2"),
+        ("<=2 || >=2", "vers:conan/*"),
+        (">1 <2.0 || ^3.2", "vers:conan/>1|<2.0|>=3.2|<4-"),
+    ],
+)
+def test_ConanVersionRange_from_native_intersects_conditions(native, expected):
+    assert str(ConanVersionRange.from_native(native)) == expected
+
+
+def test_ConanVersionRange_from_native_raises_for_a_range_that_matches_nothing():
+    with pytest.raises(InvalidVersionRange):
+        ConanVersionRange.from_native(">=2.0.0 <1.0.0")
+
+
+@pytest.mark.parametrize(
+    "native",
+    [">=1.0.0 >=1.2.0", ">=1.0.0 <=1.0.0", ">1 <3 || >=2 <4", "<1.5 <2.1 || 2.1 || ^3.2"],
+)
+def test_ConanVersionRange_containment_matches_conan(native):
+    conan_range = VersionRange(native)
+    version_range = ConanVersionRange.from_native(native)
+    for version in ["0.5", "1", "1.0.1", "1.2", "1.5", "2", "2.1", "2.5", "3.2", "3.9", "4", "5"]:
+        expected = ConanVersion(version) in conan_range
+        assert (ConanVersion(version) in version_range) == expected, version
